@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Настройки CUDA для всех проектов -->
+  <PropertyGroup>
+    <CudaToolkitVersion>12.9</CudaToolkitVersion>
+    <CudaRuntime>Static</CudaRuntime>
+    <CudaArchitecture>sm_60</CudaArchitecture>
+    <CudaFastMath>true</CudaFastMath>
+    <CudaOptimization>O3</CudaOptimization>
+    <CudaDebugInformationFormat>ProgramDatabase</CudaDebugInformationFormat>
+  </PropertyGroup>
+  
+  <!-- Настройки для Debug конфигурации -->
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'">
+    <CudaOptimization>O0</CudaOptimization>
+    <CudaDebugInformationFormat>ProgramDatabase</CudaDebugInformationFormat>
+    <CudaKeep>true</CudaKeep>
+  </PropertyGroup>
+  
+  <!-- Настройки для Release конфигурации -->
+  <PropertyGroup Condition="'$(Configuration)'=='Release'">
+    <CudaOptimization>O3</CudaOptimization>
+    <CudaDebugInformationFormat>None</CudaDebugInformationFormat>
+    <CudaFastMath>true</CudaFastMath>
+  </PropertyGroup>
+  
+  <!-- Настройки архитектуры GPU -->
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <CudaArchitecture>sm_60;sm_70;sm_75;sm_80;sm_86;sm_89</CudaArchitecture>
+  </PropertyGroup>
+  
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
+    <CudaArchitecture>sm_60;sm_70;sm_75;sm_80;sm_86;sm_89</CudaArchitecture>
+  </PropertyGroup>
+  
+  <!-- Дополнительные флаги компиляции CUDA -->
+  <ItemDefinitionGroup>
+    <CudaCompile>
+      <FastMath>true</FastMath>
+      <GPUDebugInfo>true</GPUDebugInfo>
+      <GenerateLineInfo>true</GenerateLineInfo>
+      <Keep>false</Keep>
+      <MaxRegCount>32</MaxRegCount>
+      <PtxAsOptionV>false</PtxAsOptionV>
+      <GPUDebugInfo Condition="'$(Configuration)'=='Debug'">true</GPUDebugInfo>
+      <GPUDebugInfo Condition="'$(Configuration)'=='Release'">false</GPUDebugInfo>
+    </CudaCompile>
+  </ItemDefinitionGroup>
+</Project>
