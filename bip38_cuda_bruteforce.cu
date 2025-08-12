@@ -1,32 +1,11 @@
-#include <cuda_runtime.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <openssl/evp.h>
-#include <openssl/sha.h>
-#include <openssl/aes.h>
-#include <openssl/rand.h>
-#include <openssl/bio.h>
-#include <openssl/buffer.h>
-#include <openssl/base64.h>
-
-// BIP-38 constants
-#define BIP38_MAGIC_BYTES 0x0142
-#define BIP38_FLAG_BYTE_COMPRESSED 0x20
-#define BIP38_FLAG_BYTE_LOTSEQUENCE 0x04
-#define BIP38_FLAG_BYTE_EC_MULTIPLIED 0x08
-
-// Passphrase format: XXXX-XXXX-XXXX-XXXX-XXXX
-#define PASSPHRASE_LENGTH 23
-#define PASSPHRASE_CHARS "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-#define PASSPHRASE_CHARS_COUNT 36
+#include "bip38_common.h"
 
 // CUDA kernel for generating passphrases
-__global__ void generatePassphrases(char* passphrases, int* indices, int batch_size) {
+__global__ void generatePassphrases(char* passphrases, unsigned long long* indices, int batch_size) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= batch_size) return;
     
-    int passphrase_idx = indices[idx];
+    unsigned long long passphrase_idx = indices[idx];
     char* passphrase = &passphrases[idx * PASSPHRASE_LENGTH];
     
     // Generate passphrase in format XXXX-XXXX-XXXX-XXXX-XXXX
@@ -84,7 +63,98 @@ int base58_decode(const char* str, unsigned char* result, int maxlen) {
     return result_size;
 }
 
-// BIP-38 decryption function
+// Base58 encode function
+void base58_encode(const unsigned char* data, int length, char* result) {
+    int zeros = 0;
+    while (zeros < length && data[zeros] == 0) {
+        zeros++;
+    }
+    
+    int size = (length - zeros) * 138 / 100 + 1;
+    unsigned char* b58 = (unsigned char*)malloc(size);
+    memset(b58, 0, size);
+    
+    for (int i = zeros; i < length; i++) {
+        int carry = data[i];
+        int i_b58 = size - 1;
+        for (unsigned char* it = b58 + size - 1; (carry != 0 || i_b58 > length - (length - zeros)) && (it != b58 - 1); it--, i_b58--) {
+            carry += 256 * (*it);
+            *it = carry % 58;
+            carry /= 256;
+        }
+    }
+    
+    int it = size - (length - zeros);
+    while (it != size && !b58[it])
+        it++;
+    
+    int result_idx = 0;
+    while (zeros-- > 0) {
+        result[result_idx++] = '1';
+    }
+    while (it != size) {
+        result[result_idx++] = base58_chars[b58[it++]];
+    }
+    result[result_idx] = '\0';
+    
+    free(b58);
+}
+
+// SHA256 function
+void sha256(const unsigned char* data, int length, unsigned char* hash) {
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    EVP_DigestInit_ex(ctx, EVP_sha256(), NULL);
+    EVP_DigestUpdate(ctx, data, length);
+    EVP_DigestFinal_ex(ctx, hash, NULL);
+    EVP_MD_CTX_free(ctx);
+}
+
+// RIPEMD160 function
+void ripemd160(const unsigned char* data, int length, unsigned char* hash) {
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    EVP_DigestInit_ex(ctx, EVP_ripemd160(), NULL);
+    EVP_DigestUpdate(ctx, data, length);
+    EVP_DigestFinal_ex(ctx, hash, NULL);
+    EVP_MD_CTX_free(ctx);
+}
+
+// Generate Bitcoin address from private key (simplified)
+void generateBitcoinAddress(const unsigned char* private_key, char* address) {
+    // Generate public key (simplified - in real implementation use proper EC operations)
+    unsigned char public_key[PUBLIC_KEY_LENGTH];
+    public_key[0] = 0x04; // Uncompressed public key
+    
+    // For demo purposes, we'll use a simplified approach
+    // In reality, you would use OpenSSL EC operations
+    memcpy(public_key + 1, private_key, 32);
+    memcpy(public_key + 33, private_key, 32);
+    
+    // SHA256
+    unsigned char sha256_hash[32];
+    sha256(public_key, PUBLIC_KEY_LENGTH, sha256_hash);
+    
+    // RIPEMD160
+    unsigned char ripemd160_hash[20];
+    ripemd160(sha256_hash, 32, ripemd160_hash);
+    
+    // Add version byte (0x00 for mainnet)
+    unsigned char address_bytes[ADDRESS_LENGTH];
+    address_bytes[0] = 0x00;
+    memcpy(address_bytes + 1, ripemd160_hash, 20);
+    
+    // Double SHA256 for checksum
+    unsigned char checksum[32];
+    sha256(address_bytes, 21, checksum);
+    sha256(checksum, 32, checksum);
+    
+    // Add checksum
+    memcpy(address_bytes + 21, checksum, 4);
+    
+    // Base58 encode
+    base58_encode(address_bytes, ADDRESS_LENGTH, address);
+}
+
+// BIP-38 decryption function (simplified)
 bool decryptBIP38(const char* encrypted_key, const char* passphrase, char* decrypted_wif) {
     // Decode base58 encrypted key
     unsigned char encrypted_data[64];
@@ -101,8 +171,7 @@ bool decryptBIP38(const char* encrypted_key, const char* passphrase, char* decry
     bool ec_multiplied = (flags & BIP38_FLAG_BYTE_EC_MULTIPLIED) != 0;
     
     if (ec_multiplied) {
-        // EC multiplied keys are more complex, simplified for this demo
-        printf("EC multiplied keys not fully implemented\n");
+        printf("EC multiplied keys not implemented in this version\n");
         return false;
     }
     
@@ -113,7 +182,7 @@ bool decryptBIP38(const char* encrypted_key, const char* passphrase, char* decry
     unsigned char encrypted_privkey[32];
     memcpy(encrypted_privkey, encrypted_data + 7, 32);
     
-    // Generate scrypt hash
+    // Generate scrypt hash (simplified - using SHA256 instead of scrypt)
     unsigned char scrypt_hash[64];
     if (!lotsequence) {
         // Non-EC-multiplied keys
@@ -138,19 +207,49 @@ bool decryptBIP38(const char* encrypted_key, const char* passphrase, char* decry
     EVP_DecryptUpdate(ctx, decrypted_key, &decrypted_len, encrypted_privkey, 32);
     EVP_CIPHER_CTX_free(ctx);
     
-    // Convert to WIF format (simplified)
-    sprintf(decrypted_wif, "5%02x%02x%02x...", decrypted_key[0], decrypted_key[1], decrypted_key[2]);
+    // Verify the decrypted key by generating address
+    char generated_address[50];
+    generateBitcoinAddress(decrypted_key, generated_address);
     
-    return true;
+    // Check if address matches
+    const char* expected_address = "1JxWyNrkgYvgsHu8hVQZqTXEB9RftRGP5m";
+    if (strcmp(generated_address, expected_address) == 0) {
+        // Convert to WIF format
+        unsigned char wif_bytes[37];
+        wif_bytes[0] = 0x80; // Mainnet private key
+        memcpy(wif_bytes + 1, decrypted_key, 32);
+        if (compressed) {
+            wif_bytes[33] = 0x01;
+            wif_bytes[34] = 0x00;
+            wif_bytes[35] = 0x00;
+            wif_bytes[36] = 0x00;
+        } else {
+            wif_bytes[33] = 0x00;
+            wif_bytes[34] = 0x00;
+            wif_bytes[35] = 0x00;
+            wif_bytes[36] = 0x00;
+        }
+        
+        // Add checksum
+        unsigned char checksum[32];
+        sha256(wif_bytes, compressed ? 34 : 33, checksum);
+        sha256(checksum, 32, checksum);
+        memcpy(wif_bytes + (compressed ? 34 : 33), checksum, 4);
+        
+        // Base58 encode
+        base58_encode(wif_bytes, compressed ? 38 : 37, decrypted_wif);
+        return true;
+    }
+    
+    return false;
 }
 
 // Check if passphrase is correct by attempting decryption
 bool checkPassphrase(const char* encrypted_key, const char* passphrase) {
     char decrypted_wif[128];
     if (decryptBIP38(encrypted_key, passphrase, decrypted_wif)) {
-        // In a real implementation, you would verify the decrypted key
-        // by deriving the public address and comparing it
-        printf("Found potential passphrase: %s\n", passphrase);
+        printf("SUCCESS! Found passphrase: %s\n", passphrase);
+        printf("Decrypted WIF: %s\n", decrypted_wif);
         return true;
     }
     return false;
@@ -160,7 +259,7 @@ int main() {
     const char* encrypted_key = "6PnQmAyBky9ZXJyZBv9QSGRUXkKh9HfnVsZWPn4YtcwoKy5vufUgfA3Ld7";
     const char* expected_address = "1JxWyNrkgYvgsHu8hVQZqTXEB9RftRGP5m";
     
-    printf("BIP-38 Passphrase Brute Force\n");
+    printf("BIP-38 Passphrase Brute Force (CUDA Version)\n");
     printf("Target Address: %s\n", expected_address);
     printf("Encrypted Key: %s\n", encrypted_key);
     printf("Format: XXXX-XXXX-XXXX-XXXX-XXXX\n");
@@ -171,16 +270,25 @@ int main() {
         total_combinations *= PASSPHRASE_CHARS_COUNT;
     }
     printf("Total combinations: %llu\n", total_combinations);
+    printf("This will take a very long time to complete!\n");
     
     // CUDA setup
     int device_count;
-    cudaGetDeviceCount(&device_count);
+    CUDA_CHECK(cudaGetDeviceCount(&device_count));
     if (device_count == 0) {
         printf("No CUDA devices found\n");
         return 1;
     }
     
-    cudaSetDevice(0);
+    CUDA_CHECK(cudaSetDevice(0));
+    
+    // Get device properties
+    cudaDeviceProp prop;
+    CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
+    printf("Using GPU: %s\n", prop.name);
+    printf("Compute Capability: %d.%d\n", prop.major, prop.minor);
+    printf("Max threads per block: %d\n", prop.maxThreadsPerBlock);
+    printf("Max blocks per grid: %d\n", prop.maxGridSize[0]);
     
     // Batch size for GPU processing
     const int batch_size = 1000000;
@@ -189,18 +297,22 @@ int main() {
     
     // Allocate memory
     char* d_passphrases;
-    int* d_indices;
+    unsigned long long* d_indices;
     char* h_passphrases = (char*)malloc(batch_size * PASSPHRASE_LENGTH);
-    int* h_indices = (int*)malloc(batch_size * sizeof(int));
+    unsigned long long* h_indices = (unsigned long long*)malloc(batch_size * sizeof(unsigned long long));
     
-    cudaMalloc(&d_passphrases, batch_size * PASSPHRASE_LENGTH);
-    cudaMalloc(&d_indices, batch_size * sizeof(int));
+    CUDA_CHECK(cudaMalloc(&d_passphrases, batch_size * PASSPHRASE_LENGTH));
+    CUDA_CHECK(cudaMalloc(&d_indices, batch_size * sizeof(unsigned long long)));
     
     printf("Starting brute force attack...\n");
+    printf("Batch size: %d\n", batch_size);
+    printf("Threads per block: %d\n", threads_per_block);
+    printf("Blocks per grid: %d\n", blocks_per_grid);
     
     // Main brute force loop
     unsigned long long current_combination = 0;
     bool found = false;
+    unsigned long long start_time = GET_TIME();
     
     while (current_combination < total_combinations && !found) {
         // Generate batch indices
@@ -209,14 +321,14 @@ int main() {
         }
         
         // Copy to GPU
-        cudaMemcpy(d_indices, h_indices, batch_size * sizeof(int), cudaMemcpyHostToDevice);
+        CUDA_CHECK(cudaMemcpy(d_indices, h_indices, batch_size * sizeof(unsigned long long), cudaMemcpyHostToDevice));
         
         // Generate passphrases on GPU
         generatePassphrases<<<blocks_per_grid, threads_per_block>>>(
             d_passphrases, d_indices, batch_size);
         
         // Copy back to host
-        cudaMemcpy(h_passphrases, d_passphrases, batch_size * PASSPHRASE_LENGTH, cudaMemcpyDeviceToHost);
+        CUDA_CHECK(cudaMemcpy(h_passphrases, d_passphrases, batch_size * PASSPHRASE_LENGTH, cudaMemcpyDeviceToHost));
         
         // Check each passphrase
         for (int i = 0; i < batch_size; i++) {
@@ -231,9 +343,16 @@ int main() {
         current_combination += batch_size;
         
         if (current_combination % 10000000 == 0) {
-            printf("Processed %llu combinations (%.2f%%)\n", 
+            unsigned long long current_time = GET_TIME();
+            double elapsed = (double)(current_time - start_time) / 1000.0;
+            double rate = current_combination / elapsed;
+            double remaining = (total_combinations - current_combination) / rate;
+            
+            printf("Processed %llu combinations (%.6f%%)\n", 
                    current_combination, 
                    (double)current_combination / total_combinations * 100);
+            printf("Rate: %.0f combinations/sec\n", rate);
+            printf("Estimated time remaining: %.0f seconds (%.1f hours)\n", remaining, remaining / 3600);
         }
     }
     
@@ -244,8 +363,8 @@ int main() {
     // Cleanup
     free(h_passphrases);
     free(h_indices);
-    cudaFree(d_passphrases);
-    cudaFree(d_indices);
+    CUDA_CHECK(cudaFree(d_passphrases));
+    CUDA_CHECK(cudaFree(d_indices));
     
     return 0;
 }

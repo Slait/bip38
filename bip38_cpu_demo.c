@@ -1,31 +1,4 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <stdbool.h>
-#include <openssl/evp.h>
-#include <openssl/sha.h>
-#include <openssl/aes.h>
-#include <openssl/ripemd.h>
-
-// Passphrase format: XXXX-XXXX-XXXX-XXXX-XXXX
-#define PASSPHRASE_LENGTH 23
-#define PASSPHRASE_CHARS "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-#define PASSPHRASE_CHARS_COUNT 36
-
-// BIP-38 constants
-#define BIP38_MAGIC_BYTES 0x0142
-#define BIP38_FLAG_BYTE_COMPRESSED 0x20
-#define BIP38_FLAG_BYTE_LOTSEQUENCE 0x04
-#define BIP38_FLAG_BYTE_EC_MULTIPLIED 0x08
-
-// Bitcoin constants
-#define PRIVATE_KEY_LENGTH 32
-#define PUBLIC_KEY_LENGTH 65
-#define ADDRESS_LENGTH 25
-
-// Base58 encoding table
-static const char* base58_chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+#include "bip38_common.h"
 
 // Generate passphrase from index
 void generatePassphrase(unsigned long long index, char* passphrase) {
@@ -40,6 +13,9 @@ void generatePassphrase(unsigned long long index, char* passphrase) {
     }
     passphrase[PASSPHRASE_LENGTH - 1] = '\0';
 }
+
+// Base58 encoding table
+static const char* base58_chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 // Base58 decode function
 int base58_decode(const char* str, unsigned char* result, int maxlen) {
@@ -296,7 +272,7 @@ bool testPassphrase(const char* passphrase) {
 }
 
 int main() {
-    printf("BIP-38 Passphrase Brute Force Demo (CPU Version)\n");
+    printf("BIP-38 Passphrase Brute Force Demo (CPU Version - Windows)\n");
     printf("Target: Looking for special patterns in format XXXX-XXXX-XXXX-XXXX-XXXX\n");
     printf("This is a demonstration version with limited search\n");
     
@@ -309,7 +285,7 @@ int main() {
     // Main search loop
     unsigned long long current_combination = 0;
     bool found = false;
-    time_t start_time = time(NULL);
+    unsigned long long start_time = GET_TIME();
     int found_count = 0;
     
     while (current_combination < total_combinations && !found) {
@@ -330,8 +306,8 @@ int main() {
         current_combination++;
         
         if (current_combination % 1000000 == 0) {
-            time_t current_time = time(NULL);
-            double elapsed = difftime(current_time, start_time);
+            unsigned long long current_time = GET_TIME();
+            double elapsed = (double)(current_time - start_time) / 1000.0;
             double rate = current_combination / elapsed;
             
             printf("Processed %llu combinations (%.2f%%)\n", 
@@ -359,8 +335,13 @@ int main() {
         full_combinations *= PASSPHRASE_CHARS_COUNT;
     }
     printf("\nFull search would require %llu combinations\n", full_combinations);
-    printf("At current rate, full search would take approximately %.0e years\n", 
-           (double)full_combinations / (current_combination / difftime(time(NULL), start_time)) / (365.25 * 24 * 3600));
+    
+    double elapsed = (double)(GET_TIME() - start_time) / 1000.0;
+    if (elapsed > 0) {
+        double rate = current_combination / elapsed;
+        printf("At current rate, full search would take approximately %.0e years\n", 
+               (double)full_combinations / rate / (365.25 * 24 * 3600));
+    }
     
     return 0;
 }
